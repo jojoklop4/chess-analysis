@@ -159,8 +159,11 @@ function parseUCI(line) {
     if (pendingAnalysis && pendingAnalysis.waitStop) {
       pendingAnalysis.waitStop = false;
       maybeLaunchPendingAnalysis();
-    } else if (!analyzing) {
+    } else {
+      // A finite-depth search ends on its own and must release the UI controls.
+      analyzing = false;
       setStatus('ready', 'Ready');
+      updateButtons();
     }
     return;
   }
