@@ -1,30 +1,16 @@
 /*
  * engine.worker.js
  *
- * Architecture (corrected)
- * ────────────────────────
- * stockfish-nnue-16-single.js is a Web Worker script, not a library.
- * The correct usage is:
+ * Architecture
+ * ────────────
+ * The Stockfish JS file is itself a Worker entry script, but its CDN URL
+ * cannot be passed directly to Worker(): the entry script must be same-origin.
+ * This wrapper fetches the JS with CORS, prepends Module.locateFile so the
+ * matching WASM is fetched from its CDN URL, then starts the code from a Blob
+ * URL. Blob URLs inherit this wrapper worker's origin.
  *
- *   const sf = new Worker('https://cdn.../stockfish-nnue-16-single.js')
- *   sf.postMessage('uci')          // plain-string UCI commands in
- *   sf.onmessage = e => e.data     // plain-string UCI lines out
- *
- * When run this way:
- *   · The Stockfish worker loads its own WASM via a path relative to
- *     its CDN URL.  The WASM is at the same CDN origin → same-origin
- *     fetch, no CORS needed, no COEP conflict.
- *   · No importScripts(), no factory function, no wasmBinary, no
- *     locateFile override.  The worker manages all of that internally.
- *
- * Why importScripts() failed:
- *   importScripts(CDN_URL) executes the script inside our wrapper
- *   worker's realm.  The script spawns sub-workers for WASM thread
- *   support using its own CDN URL.  Those sub-workers attempt to load
- *   a cross-origin script inside our cross-origin-isolated realm.
- *   The browser masks the real error as "Script error." — permanently.
- *   A blob URL did not help: the sub-worker spawn still used the CDN
- *   URL, so the same masking applied.
+ * This is the single-thread build, so it does not need SharedArrayBuffer or
+ * nested worker creation. The public protocol remains plain-string UCI.
  *
  * Protocol (main → this worker):
  *   { type:'init' }             start loading
@@ -131,12 +117,9 @@ async function doLoad() {
   emit('status', { message: 'URLs OK · creating Stockfish worker…' });
 
   // ── 2. Create the Stockfish worker ────────────────────────────────────────
-  // The CDN script runs in its own Worker realm.
-  // · Its WASM URL is resolved relative to its own CDN URL (same-origin
-  //   from the WASM's perspective — no CORS needed).
-  // · It is NOT cross-origin-isolated; that is fine for the single-thread
-  //   build, which does not require SharedArrayBuffer.
-  // · Message protocol: plain strings in both directions.
+  // The Blob worker inherits this wrapper's origin. Its WASM is loaded
+  // from the explicit CDN URL using a normal CORS-enabled fetch.
+  // The single-thread build does not require SharedArrayBuffer.
   stage = 'sf-worker-create';
 
   try {
@@ -201,7 +184,7 @@ async function doLoad() {
     clearTimeout(initTimer);
     if (engineBlobUrl) { URL.revokeObjectURL(engineBlobUrl); engineBlobUrl = null; }
 
-    // Cross-origin worker errors may be masked by the browser.
+    // Blob worker errors are same-origin, so the browser should expose details.
     // Show what we have; include the URL so the user can diagnose.
     var msg =
       (errorEvent.message &&
