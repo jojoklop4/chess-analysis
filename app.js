@@ -774,17 +774,6 @@ function updateFenDisplay() {
 
 // ── SETTINGS UI ───────────────────────────────────────────────────────────────
 function initSettingsUI() {
-  const coi = window.crossOriginIsolated;
-  const maxThreads = coi
-    ? Math.max(1, Math.min(navigator.hardwareConcurrency || 1, 16))
-    : 1;
-
-  // Show COI warning if not isolated
-  if (!coi) {
-    document.getElementById('coi-warn').classList.add('visible');
-    settings.threads = 1;
-  }
-
   // Threads
   const tSlider = document.getElementById('s-threads');
   const tVal    = document.getElementById('v-threads');
