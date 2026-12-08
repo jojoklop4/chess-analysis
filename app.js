@@ -158,6 +158,9 @@ function parseUCI(line) {
   if (line.startsWith('bestmove ')) {
     if (pendingAnalysis && pendingAnalysis.waitStop) {
       pendingAnalysis.waitStop = false;
+      // Only change UCI options after the previous search has fully stopped.
+      applyOptions();
+      wSend('isready');
       maybeLaunchPendingAnalysis();
     } else {
       // A finite-depth search ends on its own and must release the UI controls.
@@ -233,9 +236,12 @@ function startAnalysis() {
   pendingAnalysis = { waitStop: wasAnalyzing, ready: false };
   pvData = {};
 
-  if (wasAnalyzing) wSend('stop');
-  applyOptions();
-  wSend('isready');
+  if (wasAnalyzing) {
+    wSend('stop');
+  } else {
+    applyOptions();
+    wSend('isready');
+  }
   setStatus('loading', 'Preparing analysis…');
   updateButtons();
 }
