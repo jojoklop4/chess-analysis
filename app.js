@@ -52,8 +52,15 @@ function saveSettings() {
 function loadSettings() {
   try {
     const s = JSON.parse(localStorage.getItem('chessSettings') || 'null');
-    if (s) settings = { ...DEFAULT_SETTINGS, ...s };
+    if (s && typeof s === 'object') settings = { ...DEFAULT_SETTINGS, ...s };
   } catch {}
+
+  // Clamp persisted values so stale or edited localStorage cannot send
+  // unsupported UCI options or values outside the controls' ranges.
+  settings.threads = 1;
+  settings.hash = Math.max(16, Math.min(512, Math.round((Number(settings.hash) || 64) / 16) * 16));
+  settings.multiPV = Math.max(1, Math.min(5, Math.round(Number(settings.multiPV) || 1)));
+  settings.depth = Math.max(0, Math.min(40, Math.round(Number(settings.depth) || 0)));
 }
 
 // ── WEB WORKER BRIDGE ─────────────────────────────────────────────────────────
@@ -134,10 +141,6 @@ function wSend(cmd) {
 }
 
 function applyOptions() {
-  const maxT = window.crossOriginIsolated
-    ? Math.max(1, Math.min(settings.threads, navigator.hardwareConcurrency || 1))
-    : 1;
-
   // This is a single-thread Stockfish build; do not send unsupported Threads.
   wSend(`setoption name Hash value ${settings.hash}`);
   wSend(`setoption name MultiPV value ${settings.multiPV}`);
