@@ -150,8 +150,8 @@ async function doLoad() {
     const engineSource = await jsResponse.text();
     const bootstrap =
       'var Module = { locateFile: function(path) {' +
-      ' return /\\.wasm(?:$|\\?)/i.test(path) ? ' + JSON.stringify(SF_WASM) +
-      ' : path; } };\\n' + engineSource;
+      ' return path.indexOf('.wasm') !== -1 ? ' + JSON.stringify(SF_WASM) +
+      ' : path; } };\n' + engineSource;
     const blob = new Blob([bootstrap], { type: 'text/javascript' });
     engineBlobUrl = URL.createObjectURL(blob);
     sfWorker = new Worker(engineBlobUrl);
