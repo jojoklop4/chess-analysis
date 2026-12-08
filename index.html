@@ -48,9 +48,7 @@
 
   <!-- ── COI WARNING ───────────────────────────────────────────────────── -->
   <div id="coi-warn">
-    ⚠ Not cross-origin-isolated — Threads locked to 1.
-    Reload once to activate the service worker, or deploy to a host that sets
-    COOP/COEP headers directly.
+    ℹ This Stockfish build is single-threaded. Threads are fixed at 1.
   </div>
 
   <!-- ── EVAL BAR ──────────────────────────────────────────────────────── -->
@@ -103,7 +101,7 @@
     </div>
     <div class="coll-body">
       <div class="setting-row">
-        <label for="s-threads">Threads</label>
+        <label for="s-threads">Threads (single-thread)</label>
         <input type="range" id="s-threads" min="1" max="16" step="1" value="1">
         <span class="setting-val" id="v-threads">1</span>
       </div>

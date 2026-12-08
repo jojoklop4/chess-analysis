@@ -28,6 +28,7 @@ let chess     = new Chess();
 let worker    = null;
 let analyzing = false;
 let engReady  = false;
+let pendingAnalysis = null;
 let flipped   = false;
 let selSq     = null;        // currently selected square string e.g. 'e4'
 let legalMvs  = [];          // verbose move objects for selSq
@@ -51,8 +52,15 @@ function saveSettings() {
 function loadSettings() {
   try {
     const s = JSON.parse(localStorage.getItem('chessSettings') || 'null');
-    if (s) settings = { ...DEFAULT_SETTINGS, ...s };
+    if (s && typeof s === 'object') settings = { ...DEFAULT_SETTINGS, ...s };
   } catch {}
+
+  // Clamp persisted values so stale or edited localStorage cannot send
+  // unsupported UCI options or values outside the controls' ranges.
+  settings.threads = 1;
+  settings.hash = Math.max(16, Math.min(512, Math.round((Number(settings.hash) || 64) / 16) * 16));
+  settings.multiPV = Math.max(1, Math.min(5, Math.round(Number(settings.multiPV) || 1)));
+  settings.depth = Math.max(0, Math.min(40, Math.round(Number(settings.depth) || 0)));
 }
 
 // ── WEB WORKER BRIDGE ─────────────────────────────────────────────────────────
@@ -81,9 +89,14 @@ function initWorker() {
         break;
 
       case 'readyok':
-        engReady = true;
-        setStatus('ready', engineVersion + ' — Ready');
-        setControlsReady(true);
+        if (pendingAnalysis) {
+          pendingAnalysis.ready = true;
+          maybeLaunchPendingAnalysis();
+        } else {
+          engReady = true;
+          setStatus('ready', engineVersion + ' — Ready');
+          setControlsReady(true);
+        }
         break;
 
       case 'output':
@@ -128,13 +141,7 @@ function wSend(cmd) {
 }
 
 function applyOptions() {
-  const maxT = window.crossOriginIsolated
-    ? Math.max(1, Math.min(settings.threads, navigator.hardwareConcurrency || 1))
-    : 1;
-
-  if (window.crossOriginIsolated && maxT > 1) {
-    wSend(`setoption name Threads value ${maxT}`);
-  }
+  // This is a single-thread Stockfish build; do not send unsupported Threads.
   wSend(`setoption name Hash value ${settings.hash}`);
   wSend(`setoption name MultiPV value ${settings.multiPV}`);
   wSend('setoption name UCI_AnalyseMode value true');
@@ -149,8 +156,18 @@ function parseUCI(line) {
     return;
   }
   if (line.startsWith('bestmove ')) {
-    // bestmove is emitted after stop — no special handling needed beyond UI
-    if (!analyzing) setStatus('ready', 'Ready');
+    if (pendingAnalysis && pendingAnalysis.waitStop) {
+      pendingAnalysis.waitStop = false;
+      // Only change UCI options after the previous search has fully stopped.
+      applyOptions();
+      wSend('isready');
+      maybeLaunchPendingAnalysis();
+    } else {
+      // A finite-depth search ends on its own and must release the UI controls.
+      analyzing = false;
+      setStatus('ready', 'Ready');
+      updateButtons();
+    }
     return;
   }
 }
@@ -214,21 +231,28 @@ function positionCmd() {
 function startAnalysis() {
   if (!engReady) return;
 
-  // Stop any running analysis first (engine ignores stop if idle)
-  wSend('stop');
+  const wasAnalyzing = analyzing;
+  analyzing = false;
+  pendingAnalysis = { waitStop: wasAnalyzing, ready: false };
   pvData = {};
 
-  // Re-apply options (user may have changed them)
-  applyOptions();
-  wSend('isready');   // ensure setoption is processed before go
+  if (wasAnalyzing) {
+    wSend('stop');
+  } else {
+    applyOptions();
+    wSend('isready');
+  }
+  setStatus('loading', 'Preparing analysis…');
+  updateButtons();
+}
+
+function maybeLaunchPendingAnalysis() {
+  if (!pendingAnalysis || pendingAnalysis.waitStop || !pendingAnalysis.ready) return;
+  pendingAnalysis = null;
 
   wSend(positionCmd());
-
-  if (settings.depth > 0) {
-    wSend(`go depth ${settings.depth}`);
-  } else {
-    wSend('go infinite');
-  }
+  if (settings.depth > 0) wSend('go depth ' + settings.depth);
+  else wSend('go infinite');
 
   analyzing = true;
   setStatus('analyzing', 'Analyzing…');
@@ -236,7 +260,8 @@ function startAnalysis() {
 }
 
 function stopAnalysis() {
-  wSend('stop');
+  pendingAnalysis = null;
+  if (analyzing) wSend('stop');
   analyzing = false;
   setStatus('ready', 'Ready');
   updateButtons();
@@ -598,7 +623,7 @@ function updateEvalBar(pv) {
   if (pv.scoreType === 'mate') {
     const m = pv.score * side;
     fill.style.width = (m > 0 ? 93 : 7) + '%';
-    scoreEl.textContent = m > 0 ? `M${pv.score}` : `M${pv.score}`;
+    scoreEl.textContent = m > 0 ? '+M' + m : '-M' + Math.abs(m);
     scoreEl.className = 'mate';
   } else {
     const cp = pv.score * side;
@@ -636,7 +661,7 @@ function renderPVLines() {
     scoreEl.className = 'pv-score';
     if (pv.scoreType === 'mate') {
       const m = pv.score * side;
-      scoreEl.textContent = `M${m > 0 ? pv.score : pv.score}`;
+      scoreEl.textContent = m > 0 ? '+M' + m : '-M' + Math.abs(m);
       scoreEl.classList.add('mate');
     } else {
       const cp = pv.score * side;
@@ -761,29 +786,14 @@ function updateFenDisplay() {
 
 // ── SETTINGS UI ───────────────────────────────────────────────────────────────
 function initSettingsUI() {
-  const coi = window.crossOriginIsolated;
-  const maxThreads = coi
-    ? Math.max(1, Math.min(navigator.hardwareConcurrency || 1, 16))
-    : 1;
-
-  // Show COI warning if not isolated
-  if (!coi) {
-    document.getElementById('coi-warn').classList.add('visible');
-    settings.threads = 1;
-  }
-
   // Threads
   const tSlider = document.getElementById('s-threads');
   const tVal    = document.getElementById('v-threads');
-  tSlider.max   = maxThreads;
-  tSlider.value = Math.min(settings.threads, maxThreads);
-  tSlider.disabled = !coi;
-  tVal.textContent  = coi ? tSlider.value : '1';
-  tSlider.oninput = () => {
-    settings.threads = +tSlider.value;
-    tVal.textContent = settings.threads;
-    saveSettings();
-  };
+  tSlider.min = 1;
+  tSlider.max = 1;
+  tSlider.value = 1;
+  tSlider.disabled = true;
+  tVal.textContent = '1';
 
   // Hash
   const hSlider = document.getElementById('s-hash');
