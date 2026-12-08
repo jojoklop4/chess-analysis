@@ -46,6 +46,7 @@ const SF_WASM = 'https://cdn.jsdelivr.net/npm/stockfish@16.0.0/src/stockfish-nnu
 let sfWorker  = null;
 let stage     = 'idle';
 let initTimer = null;
+let engineBlobUrl = null;
 
 // ── HELPERS (defined first so every callback below can close over them) ──────
 
@@ -139,11 +140,24 @@ async function doLoad() {
   stage = 'sf-worker-create';
 
   try {
-    sfWorker = new Worker(SF_JS);
+    // Worker() requires a same-origin entry URL. Fetch the engine with CORS,
+    // then execute it from a Blob URL that inherits this worker's origin.
+    // The engine's matching WASM file is resolved explicitly to the CDN URL.
+    const jsResponse = await fetch(SF_JS, { mode: 'cors', cache: 'force-cache' });
+    if (!jsResponse.ok) {
+      throw new Error('Stockfish JS returned HTTP ' + jsResponse.status);
+    }
+    const engineSource = await jsResponse.text();
+    const bootstrap =
+      'var Module = { locateFile: function(path) {' +
+      ' return /\\.wasm(?:$|\\?)/i.test(path) ? ' + JSON.stringify(SF_WASM) +
+      ' : path; } };\\n' + engineSource;
+    const blob = new Blob([bootstrap], { type: 'text/javascript' });
+    engineBlobUrl = URL.createObjectURL(blob);
+    sfWorker = new Worker(engineBlobUrl);
   } catch (err) {
-    throw new Error(
-      'new Worker(' + SF_JS + ') threw synchronously.\n' + fmt(err)
-    );
+    if (engineBlobUrl) { URL.revokeObjectURL(engineBlobUrl); engineBlobUrl = null; }
+    throw new Error('Could not create the same-origin Stockfish Blob worker.\\n' + fmt(err));
   }
 
   // ── 3. Wire Stockfish worker handlers ─────────────────────────────────────
@@ -159,6 +173,7 @@ async function doLoad() {
         '  WASM: ' + SF_WASM,
     });
     if (sfWorker) { sfWorker.terminate(); sfWorker = null; }
+    if (engineBlobUrl) { URL.revokeObjectURL(engineBlobUrl); engineBlobUrl = null; }
   }, 30000);
 
   sfWorker.onmessage = function (event) {
@@ -174,6 +189,7 @@ async function doLoad() {
 
     if (line === 'uciok') {
       clearTimeout(initTimer);
+      if (engineBlobUrl) { URL.revokeObjectURL(engineBlobUrl); engineBlobUrl = null; }
       emit('uciok');
     }
     if (line === 'readyok') {
@@ -183,6 +199,7 @@ async function doLoad() {
 
   sfWorker.onerror = function (errorEvent) {
     clearTimeout(initTimer);
+    if (engineBlobUrl) { URL.revokeObjectURL(engineBlobUrl); engineBlobUrl = null; }
 
     // Cross-origin worker errors may be masked by the browser.
     // Show what we have; include the URL so the user can diagnose.
@@ -209,6 +226,7 @@ async function doLoad() {
 
   sfWorker.onmessageerror = function () {
     clearTimeout(initTimer);
+    if (engineBlobUrl) { URL.revokeObjectURL(engineBlobUrl); engineBlobUrl = null; }
     emit('error', {
       message: 'Stockfish worker message error at stage=' + stage +
                '\n(message payload could not be deserialized)',
